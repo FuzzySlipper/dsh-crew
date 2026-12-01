@@ -1,0 +1,6 @@
+# Admit browsers on loopback, the private LAN and Tailscale as the owner,
+# without the launch-token link. The token provider stays mounted beside it,
+# and the Host/Origin fence still applies to every request.
+- insert:
+    - id: crew-trusted-network
+      name: dsh-crew-trusted-network

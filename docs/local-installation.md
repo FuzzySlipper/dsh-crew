@@ -21,7 +21,10 @@ in the UI when starting work.
   systemd-socket-proxyd. HTTP and WebSockets use the same forwarding path.
 - The existing URL is `https://deepseek.dragonden.stream`.
 - The service trusts the configured LAN authority, `den-agents:3080`, and that
-  reverse-proxy hostname. Authentication remains DSH's existing token flow.
+  reverse-proxy hostname.
+- Browsers on the LAN and Tailscale need no sign-in (Patch's request,
+  2026-11-30): `dsh-crew-trusted-network`, below, admits them. The launch-token
+  link (`./get-token.sh`) still works and is what `crew-dsh` uses.
 
 Current upstream DSH requires a concrete listener address. The web profile's
 user patch overrides the LAN plugin's obsolete wildcard listener and reads
@@ -59,6 +62,28 @@ at the next step boundary and never starts a turn. crew-dsh uses it for
 links its DSH dependencies, typechecks and builds it, and re-adds it to the
 profile with `file:`. After a change to it, restart `dsh-web.service`, once no
 session is running a turn.
+
+`dsh-crew-trusted-network` (`plugins/trusted-network`) signs in browsers on the
+trusted network without the launch-token link. It registers a credential
+verifier beside DSH's token provider: a request whose socket address is
+loopback, private LAN (10/8, 172.16/12, 192.168/16), link-local or Tailscale
+(100.64/10, IPv6 ULA), and whose `X-Forwarded-For` hops, when a proxy added
+any, are all on those networks too, speaks as the owner, as a signed-in browser
+does. Anything else falls through to the token provider and its sign-in page.
+DSH's Host/Origin fence still runs first, so a page from another site cannot
+drive DSH through a browser on the LAN. The root page is the one route where
+DSH authenticates without the socket (remote-connection re-checks from the
+Fetch request alone), so the plugin answers a plain `GET /` itself for an
+admitted browser, serving the Web app's `index.html` as that route does after a
+sign-in. The network is the trust boundary, as for crew-board's pages: the
+LAN listener and Caddy's `deepseek.dragonden.stream` site have no public DNS
+record, and Caddy's `X-Forwarded-For` carries the real client to the check.
+Because `dsh-web-lan.service` forwards LAN connections from loopback, the
+socket address alone cannot tell a LAN browser from a local one; that is
+accepted here. `update.sh` builds, tests and re-adds it like `dsh-crew-inject`.
+To turn it off, `pnpm dsh plugin --profile web remove dsh-crew-trusted-network`
+from the DSH checkout (with `DSH_HOME=~/.dsh`), drop it from `update.sh`, and
+restart `dsh-web.service`.
 
 The **npm package named `dsh-plugin-installer` is a different project** from
 Toukaiteio's installed marketplace. Check the original GitHub repository
