@@ -2,8 +2,9 @@
 # Update the local DSH Crew installation without deleting profiles or service state.
 #
 # This refreshes DeepSeek Harness, its web-profile plugins and this
-# repository's in-process plugins (dsh-crew-inject and
-# dsh-crew-trusted-network), then restarts dsh-web.service only. It does not build,
+# repository's in-process plugins (dsh-crew-inject, dsh-crew-trusted-network
+# and dsh-crew-updater), then restarts dsh-web.service only. The Settings →
+# Updates page (dsh-crew-updater) runs this same script. It does not build,
 # install or restart any crew-services binary (crew-services #10379): deploy
 # those with crew-services scripts/deploy-crew-services.sh. crew-dsh reads the
 # new dsh web launch token and reconnects by itself after the restart.
@@ -16,6 +17,7 @@ DSH_DIR="${DSH_SOURCE_DIR:-$HOME/system/dsh}"
 DSH_PROFILE_NAME="${DSH_PROFILE:-web}"
 INJECT_PLUGIN_DIR="$REPO_ROOT/plugins/crew-inject"
 TRUSTED_NETWORK_PLUGIN_DIR="$REPO_ROOT/plugins/trusted-network"
+UPDATER_PLUGIN_DIR="$REPO_ROOT/plugins/updater"
 
 DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
 CREW_BIN_DIR="${CREW_BIN_DIR:-$HOME/.local/bin}"
@@ -90,7 +92,7 @@ update_community_plugins() {
 
   sources_file="$(mktemp "${TMPDIR:-/tmp}/dsh-profile-plugins.XXXXXX")"
   inventory_file="$(mktemp "${TMPDIR:-/tmp}/dsh-profile-inventory.XXXXXX")"
-  node - "$manifest" "$(node -p "require('$INJECT_PLUGIN_DIR/package.json').name")" "$(node -p "require('$TRUSTED_NETWORK_PLUGIN_DIR/package.json').name")" >"$sources_file" <<'NODE'
+  node - "$manifest" "$(node -p "require('$INJECT_PLUGIN_DIR/package.json').name")" "$(node -p "require('$TRUSTED_NETWORK_PLUGIN_DIR/package.json').name")" "$(node -p "require('$UPDATER_PLUGIN_DIR/package.json').name")" >"$sources_file" <<'NODE'
 const manifest = require(process.argv[2])
 const localPlugins = new Set(process.argv.slice(3))
 for (const [name, raw] of Object.entries(manifest.dependencies ?? {})) {
@@ -290,6 +292,7 @@ require_git_repo "$DSH_DIR" "DeepSeek Harness"
 [[ -f "$DSH_DIR/package.json" ]] || die "DeepSeek Harness package.json is missing: $DSH_DIR/package.json"
 [[ -f "$INJECT_PLUGIN_DIR/package.json" ]] || die "Crew inject plugin is missing: $INJECT_PLUGIN_DIR"
 [[ -f "$TRUSTED_NETWORK_PLUGIN_DIR/package.json" ]] || die "Trusted-network plugin is missing: $TRUSTED_NETWORK_PLUGIN_DIR"
+[[ -f "$UPDATER_PLUGIN_DIR/package.json" ]] || die "Updater plugin is missing: $UPDATER_PLUGIN_DIR"
 
 update_repo "DSH Crew" "$REPO_ROOT"
 update_repo "DeepSeek Harness" "$DSH_DIR"
@@ -325,6 +328,7 @@ fi
 #   agent.inject, which never starts a turn.
 # - dsh-crew-trusted-network: browsers on loopback, the private LAN and
 #   Tailscale are signed in without the launch-token link.
+# - dsh-crew-updater: the Settings → Updates page, which runs this script.
 install_local_plugin() {
   local plugin_dir=$1
   local package_name
@@ -350,6 +354,7 @@ install_local_plugin() {
 
 install_local_plugin "$INJECT_PLUGIN_DIR"
 install_local_plugin "$TRUSTED_NETWORK_PLUGIN_DIR"
+install_local_plugin "$UPDATER_PLUGIN_DIR"
 
 phase "Validating profile $DSH_PROFILE_NAME"
 (

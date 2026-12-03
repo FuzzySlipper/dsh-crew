@@ -1,0 +1,4 @@
+# The Settings → Updates page and its two routes under /dsh-crew-updater.
+- insert:
+    - id: crew-updater
+      name: dsh-crew-updater

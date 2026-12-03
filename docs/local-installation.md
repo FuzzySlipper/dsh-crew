@@ -63,6 +63,18 @@ links its DSH dependencies, typechecks and builds it, and re-adds it to the
 profile with `file:`. After a change to it, restart `dsh-web.service`, once no
 session is running a turn.
 
+`dsh-crew-updater` (`plugins/updater`) adds **Settings → Updates** to DSH Web
+(Patch's request, 2026-12-02). It shows the DSH checkout's version and commit
+and how many commits it and this repository are behind their upstream branches
+(fetched at most every 10 minutes; **Check again** fetches now). **Update now**
+runs `update.sh` through `run-update.sh` in its own transient user unit,
+`dsh-crew-update-<time>`, so the run outlives the `dsh-web` restart it ends
+with. Its state and output go to `~/.local/state/dsh-crew-updater/`
+(`run.json`, `update.log`); the page polls them, shows the log, waits out the
+restart and reloads. One run at a time; the routes (`/dsh-crew-updater/status`
+and `/update`) use DSH's own authentication and Host/Origin fence. A restart
+stops turns running in any session, as a manual update does.
+
 `dsh-crew-trusted-network` (`plugins/trusted-network`) signs in browsers on the
 trusted network without the launch-token link. It registers a credential
 verifier beside DSH's token provider: a request whose socket address is
