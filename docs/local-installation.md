@@ -70,8 +70,12 @@ and how many commits it and this repository are behind their upstream branches
 runs `update.sh` through `run-update.sh` in its own transient user unit,
 `dsh-crew-update-<time>`, so the run outlives the `dsh-web` restart it ends
 with. Its state and output go to `~/.local/state/dsh-crew-updater/`
-(`run.json`, `update.log`); the page polls them, shows the log, waits out the
-restart and reloads. One run at a time; the routes (`/dsh-crew-updater/status`
+(`run.json`, `update.log`); the page polls them and shows the log. DSH
+hot-reloads plugins into an open page while `update.sh` reinstalls them, which
+can tear its interface down mid-run, so the progress also shows in a plain box
+in the corner, outside DSH's interface, that keeps polling through that and the
+restart and reloads the page when the run has finished. Before starting, the
+page counts sessions running a turn and says they will stop. One run at a time; the routes (`/dsh-crew-updater/status`
 and `/update`) use DSH's own authentication and Host/Origin fence. A restart
 stops turns running in any session, as a manual update does.
 

@@ -31,6 +31,82 @@ var button = function (primary, disabled) {
   };
 };
 
+// Progress outside DSH's interface. update.sh reinstalls the profile's plugins
+// and then restarts dsh-web, and DSH hot-reloads plugins into an open page,
+// which can tear its interface down mid-run; this box is plain DOM with its own
+// timer, so it keeps polling through both and reloads the page at the end.
+function watchRun(unit) {
+  var w = window;
+  if (w.__dshCrewUpdaterWatch && w.__dshCrewUpdaterWatch.unit === unit) return;
+  if (w.__dshCrewUpdaterWatch) w.__dshCrewUpdaterWatch.stop();
+  var dark = w.matchMedia && w.matchMedia("(prefers-color-scheme: dark)").matches;
+  var el = document.createElement("div");
+  el.setAttribute("role", "status");
+  el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(440px,calc(100vw - 32px));" +
+    "padding:12px 14px;border-radius:10px;font:13px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.35);" +
+    (dark ? "background:#1f1f1f;color:#eee;border:1px solid #3a3a3a;" : "background:#fff;color:#222;border:1px solid #ddd;");
+  var title = document.createElement("div"); title.style.fontWeight = "600";
+  var line = document.createElement("div"); line.style.cssText = "opacity:.7;margin-top:4px;white-space:pre-wrap;word-break:break-word;max-height:7.5em;overflow:hidden";
+  var actions = document.createElement("div"); actions.style.marginTop = "8px";
+  el.appendChild(title); el.appendChild(line); el.appendChild(actions);
+  document.body.appendChild(el);
+  var stopped = false, sawDown = false, done = false;
+  function button(text, onClick) {
+    var b = document.createElement("button");
+    b.textContent = text; b.onclick = onClick;
+    b.style.cssText = "font:inherit;padding:4px 12px;margin-right:8px;border-radius:7px;cursor:pointer;border:1px solid currentColor;background:transparent;color:inherit";
+    actions.appendChild(b);
+  }
+  function stop() { stopped = true; clearInterval(timer); el.remove(); if (w.__dshCrewUpdaterWatch === watch) w.__dshCrewUpdaterWatch = null; }
+  function tick() {
+    if (stopped || done) return;
+    fetch(ROUTE + "/status", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
+      .then(function (s) {
+        var run = s.run;
+        var lastLine = (run.log || "").split("\n").filter(Boolean).slice(-3).join("\n");
+        if (run.unit !== unit || run.state === "running") {
+          title.textContent = "Updating DSH (" + ago(run.startedAt).replace("just now", "started just now") + ")";
+          line.textContent = lastLine;
+          return;
+        }
+        done = true;
+        if (run.state === "succeeded") {
+          title.textContent = "DSH updated. Reloading…";
+          line.textContent = (s.dsh.version || "") + " " + (s.dsh.commit || "");
+          setTimeout(function () { w.location.reload(); }, 2000);
+        } else {
+          title.textContent = run.state === "failed" ? "The update failed (exit " + run.exitCode + ")" : "The update stopped without finishing";
+          line.textContent = lastLine + "\nThe full log is on Settings → Updates.";
+          button("Reload", function () { w.location.reload(); });
+          button("Close", stop);
+        }
+      })
+      .catch(function () {
+        sawDown = true;
+        title.textContent = "DSH is restarting…";
+        line.textContent = "This page reloads when it is back.";
+      });
+  }
+  var timer = setInterval(tick, 3000);
+  var watch = { unit: unit, stop: stop };
+  w.__dshCrewUpdaterWatch = watch;
+  title.textContent = "Updating DSH…";
+  tick();
+}
+
+// How many DSH sessions are running a turn: the restart at the end stops them.
+function runningTurns() {
+  return fetch("/api/session/list", {
+    method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: "client-request", rpcId: "dsh-crew-updater-" + Date.now(), method: "session/list", payload: { args: { _request: {} } } }),
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    var v = d && d.result && d.result.value;
+    var rows = Array.isArray(v) ? v : (v && (v.sessions || v.items)) || [];
+    return rows.filter(function (row) { return row && row.running; }).length;
+  }).catch(function () { return null; });
+}
+
 function Repo(props) {
   var r = props.repo;
   if (r.error) return h("div", { style: box }, h("strong", null, r.name), h("div", { style: { color: "#e5484d", marginTop: 6 } }, r.error));
@@ -53,6 +129,7 @@ function Section() {
   var _b = useState(false), busy = _b[0], setBusy = _b[1];
   var _c = useState(false), confirming = _c[0], setConfirming = _c[1];
   var _r = useState(false), restarting = _r[0], setRestarting = _r[1];
+  var _t = useState(null), turns = _t[0], setTurns = _t[1];
   var sawRun = useRef(null);
   var logRef = useRef(null);
 
@@ -63,7 +140,9 @@ function Section() {
       .catch(function (e) { setError(String(e.message || e)); throw e; });
   }, []);
 
-  useEffect(function () { load(false).catch(function () {}); }, [load]);
+  useEffect(function () {
+    load(false).then(function (s) { if (s.run.state === "running" && s.run.unit) watchRun(s.run.unit); }).catch(function () {});
+  }, [load]);
 
   var running = status && status.run.state === "running";
   // While a run is going (or DSH is restarting under it), poll; when a run this
@@ -87,7 +166,7 @@ function Section() {
     setBusy(true); setConfirming(false);
     fetch(ROUTE + "/update", { method: "POST", credentials: "same-origin" })
       .then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || "status " + r.status); return b; }); })
-      .then(function (b) { sawRun.current = b.unit; return load(false); })
+      .then(function (b) { sawRun.current = b.unit; watchRun(b.unit); return load(false); })
       .catch(function (e) { setError(String(e.message || e)); })
       .then(function () { setBusy(false); });
   }
@@ -105,15 +184,15 @@ function Section() {
   }[run.state];
 
   return h("div", { style: { padding: 4, maxWidth: 820 } },
-    h("p", { style: Object.assign({}, muted, { marginTop: 0 }) }, "Checked " + ago(status.checkedAt) + ". Updating pulls both repositories, rebuilds DSH, updates the web profile's plugins and dsh-crew's own plugins, and restarts dsh-web. Turns running in any session stop at the restart."),
+    h("p", { style: Object.assign({}, muted, { marginTop: 0 }) }, "Checked " + ago(status.checkedAt) + ". Updating pulls both repositories, rebuilds DSH, updates the web profile's plugins and dsh-crew's own plugins, and restarts dsh-web. Turns running in any session stop at the restart. While plugins reinstall the page may go blank; a progress box in the corner stays and reloads the page when DSH is back."),
     h(Repo, { repo: status.dsh }),
     h(Repo, { repo: status.crew }),
     h("div", { style: Object.assign({}, row, { margin: "12px 0" }) },
       confirming
-        ? [h("span", { key: "q" }, "Restart DSH when the update finishes?"),
+        ? [h("span", { key: "q" }, turns ? turns + " session" + (turns === 1 ? " is" : "s are") + " running a turn and will stop at the restart. Update anyway?" : "Restart DSH when the update finishes?"),
            h("button", { key: "y", style: button(true, busy), disabled: busy, onClick: update }, "Yes, update"),
            h("button", { key: "n", style: button(false, false), onClick: function () { setConfirming(false); } }, "Cancel")]
-        : [h("button", { key: "u", style: button(true, busy || running), disabled: busy || running, onClick: function () { setConfirming(true); } }, running ? "Updating…" : behind ? "Update now" : "Update anyway"),
+        : [h("button", { key: "u", style: button(true, busy || running), disabled: busy || running, onClick: function () { setConfirming(true); setTurns(null); runningTurns().then(setTurns); } }, running ? "Updating…" : behind ? "Update now" : "Update anyway"),
            h("button", { key: "c", style: button(false, busy || running), disabled: busy || running, onClick: function () { setBusy(true); load(true).catch(function () {}).then(function () { setBusy(false); }); } }, "Check again")]),
     restarting ? h("div", { style: row }, "DSH is restarting; waiting for it…") : null,
     error && !restarting ? h("div", { style: { color: "#e5484d", margin: "6px 0" } }, error) : null,
